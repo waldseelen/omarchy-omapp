@@ -10,7 +10,7 @@ var BLACKLIST_USER_REL = [
   ".local/state", ".ssh", ".gnupg", ".bashrc", ".bash_profile",
   ".zshrc", ".profile", ".gitconfig", ".config/hypr",
   ".config/omarchy", ".config/ghostty", ".config/foot",
-  ".config/kitty", ".config/alacritty"
+  ".config/kitty", ".config/alacritty", ".local/share/omapp", ".codex", ".claude", ".gemini"
 ];
 
 var PROTECTED_CORE_PACKAGES = [
@@ -73,10 +73,9 @@ function validateLeftoverPath(path, home) {
     return { valid: false, reason: "Path is outside user home directory" };
   }
 
-  for (var j = 0; j < BLACKLIST_USER_REL.length; j++) {
-    if (rel === BLACKLIST_USER_REL[j]) {
-      return { valid: false, reason: "Protected user config/directory: " + rel };
-    }
+  var protectedTrees = [".ssh", ".gnupg", ".codex", ".claude", ".gemini", ".config/hypr", ".config/omarchy", ".config/ghostty", ".config/foot", ".config/kitty", ".config/alacritty", ".local/share/omapp"];
+  if (BLACKLIST_USER_REL.indexOf(rel) !== -1 || protectedTrees.some(function(tree) { return rel.indexOf(tree + "/") === 0; })) {
+    return { valid: false, reason: "Protected user config/directory: " + rel };
   }
 
   var segments = rel.split("/").filter(function(s) { return s.length > 0; });
@@ -158,7 +157,7 @@ function buildPurgeCommand(paths, home) {
   if (validPaths.length === 0) return null;
 
   var escapedPaths = validPaths.map(shellEscape).join(" ");
-  var cmd = "for p in " + escapedPaths + "; do fuser -k -9 \"$p\" 2>/dev/null || true; pkill -9 -f \"$p\" 2>/dev/null || true; done; rm -rf -- " + escapedPaths;
+  var cmd = "for p in " + escapedPaths + "; do [ ! -L \"$p\" ] && [ \"$(realpath -m -- \"$p\")\" = \"$p\" ] || exit 1; done; rm -rf -- " + escapedPaths;
   return {
     command: cmd,
     validPaths: validPaths
@@ -173,7 +172,25 @@ function buildRestoreBackupCommand(backupFilePath, home) {
   if (!normBackup.startsWith(expectedDir) || normBackup.indexOf("..") !== -1 || !normBackup.endsWith(".tar.gz")) {
     return null;
   }
-  return ["tar", "-xzf", normBackup, "-P"];
+  var restore = [
+    "import pathlib, sys, tarfile",
+    "home = pathlib.Path(sys.argv[2]).resolve()",
+    "archive = pathlib.Path(sys.argv[1])",
+    "assert archive.is_file() and not archive.is_symlink(), 'Invalid backup archive'",
+    "blocked = ('.ssh', '.gnupg', '.codex', '.claude', '.gemini', '.config/hypr', '.config/omarchy', '.local/share/omapp')",
+    "with tarfile.open(archive, 'r:gz') as tar:",
+    "    members = tar.getmembers()",
+    "    for member in members:",
+    "        path = pathlib.PurePosixPath(member.name)",
+    "        assert path.is_absolute() and '..' not in path.parts and path.is_relative_to(home), 'Unsafe backup path'",
+    "        relative = path.relative_to(home).as_posix()",
+    "        assert relative not in ('.', '.config', '.cache', '.local', '.local/share', '.local/state') and not any(relative == p or relative.startswith(p + '/') for p in blocked), 'Protected backup path'",
+    "        assert not member.islnk() and not member.issym() and (member.isfile() or member.isdir()), 'Unsafe backup member'",
+    "        member.name = relative",
+    "        tarfile.data_filter(member, str(home))",
+    "    tar.extractall(home, members=members, filter='data')"
+  ].join("\n");
+  return ["python3", "-c", restore, normBackup, normHome];
 }
 
 if (typeof module !== 'undefined' && module.exports) {

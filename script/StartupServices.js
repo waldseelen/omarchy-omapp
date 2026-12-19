@@ -18,6 +18,9 @@ function buildStartupScanScript() {
     '    echo -e "HYPR\\t$line"',
     '  done',
     'fi',
+    'if [ -f "$HOME/.config/hypr/autostart.lua" ]; then',
+    '  grep -nE "^[[:space:]]*(-- disabled-by-omapp: )?(o\\.(exec_on_start|launch_on_start)|hl\\.exec_cmd)\\(" "$HOME/.config/hypr/autostart.lua" | while IFS= read -r line; do printf "HYPRLUA\\t%s\\n" "$line"; done',
+    'fi',
     'for d in "$HOME/.config/autostart"/*.desktop; do',
     '  [ -f "$d" ] || continue',
     '  nm=$(grep -m1 "^Name=" "$d" | cut -d= -f2-)',
@@ -112,17 +115,18 @@ function parseStartupOutput(rawText) {
     for (var a = 0; a < aLines.length; a++) {
       var aLine = aLines[a].trim();
       if (!aLine) continue;
-      if (aLine.indexOf("HYPR\t") === 0) {
-        var rest = aLine.slice(5);
+      if (aLine.indexOf("HYPR\t") === 0 || aLine.indexOf("HYPRLUA\t") === 0) {
+        var lua = aLine.indexOf("HYPRLUA\t") === 0;
+        var rest = aLine.slice(lua ? 8 : 5);
         var colon = rest.indexOf(":");
         if (colon > 0) {
           var lineNum = parseInt(rest.slice(0, colon), 10) || 0;
           var content = rest.slice(colon + 1).trim();
-          var isDis = content.indexOf("#") === 0;
+          var isDis = content.indexOf("#") === 0 || content.indexOf("-- disabled-by-omapp:") === 0;
           var eqIdx = content.indexOf("=");
           var cmdStr = eqIdx !== -1 ? content.slice(eqIdx + 1).trim() : content;
           items.push({
-            id: "hypr:" + lineNum,
+            id: (lua ? "hyprlua:" : "hypr:") + lineNum,
             name: cmdStr.split(/\s+/)[0].split("/").pop() || ("autostart:" + lineNum),
             unit: String(lineNum),
             scope: "hyprland",
@@ -130,7 +134,9 @@ function parseStartupOutput(rawText) {
             enabled: !isDis,
             bootMs: 0,
             impactFormatted: "Startup",
-            targetPath: "~/.config/hypr/autostart.conf:" + lineNum,
+            targetPath: "~/.config/hypr/autostart." + (lua ? "lua" : "conf") + ":" + lineNum,
+            lua: lua,
+            sourceLine: content,
             command: cmdStr
           });
         }
@@ -188,14 +194,18 @@ function buildServiceActionCommand(item, action, useSudo) {
     return useSudo ? ["sudo", "-S", "-p", "", "systemctl", action, item.unit] : null;
   }
   if (item.scope === "hyprland") {
-    var ln = parseInt(item.unit, 10);
-    if (isNaN(ln) || ln <= 0) return null;
-    if (action === "disable" || action === "stop") {
-      return ["bash", "-c", 'sed -i "' + ln + 's/^exec-once/# disabled-by-omapp: exec-once/" "$HOME/.config/hypr/autostart.conf"'];
-    }
-    if (action === "enable" || action === "start") {
-      return ["bash", "-c", 'sed -i "' + ln + 's/^#\\s*disabled-by-omapp:\\s*//" "$HOME/.config/hypr/autostart.conf"'];
-    }
+    var ln = Number(item.unit);
+    if (!Number.isInteger(ln) || ln <= 0 || !item.sourceLine) return null;
+    if (["enable", "disable", "start", "stop"].indexOf(action) === -1) return null;
+    var prefix = item.lua ? "-- disabled-by-omapp: " : "# disabled-by-omapp: ";
+    var path = item.lua ? "autostart.lua" : "autostart.conf";
+    var disable = action === "disable" || action === "stop";
+    var update = ["import pathlib,sys", "p=pathlib.Path.home()/'.config/hypr'/sys.argv[1]", "lines=p.read_text().splitlines(keepends=True)", "i=int(sys.argv[2])-1", "old=sys.argv[3]", "prefix=sys.argv[4]", "assert i < len(lines) and lines[i].strip()==old, 'Autostart changed; rescan first'", "line=lines[i]", "indent=line[:len(line)-len(line.lstrip())]", "body=line.lstrip()", "lines[i]=indent+(prefix+body if sys.argv[5]=='1' and not body.startswith(prefix) else body.removeprefix(prefix) if sys.argv[5]=='0' else body)", "p.write_text(''.join(lines))"].join("\n");
+    return ["python3", "-c", update, path, String(ln), item.sourceLine, prefix, disable ? "1" : "0"];
+  }
+  if (item.scope === "xdg-autostart" && (action === "enable" || action === "disable")) {
+    var edit = ["import pathlib,sys", "p=pathlib.Path(sys.argv[1])", "base=pathlib.Path.home()/'.config/autostart'", "assert p.parent==base and p.suffix=='.desktop' and not p.is_symlink()", "lines=p.read_text().splitlines()", "i=lines.index('[Desktop Entry]')", "end=next((j for j in range(i+1,len(lines)) if lines[j].startswith('[')),len(lines))", "lines[i+1:end]=[x for x in lines[i+1:end] if not x.startswith('Hidden=')] + ['Hidden='+sys.argv[2]]", "p.write_text('\\n'.join(lines)+'\\n')"].join("\n");
+    return ["python3", "-c", edit, item.unit, action === "disable" ? "true" : "false"];
   }
   return null;
 }

@@ -35,11 +35,11 @@ Item {
   property var rawServices: []; property var displayServices: []; property int selectedServiceIndex: 0
   property string serviceCategory: "all"; property string serviceSort: "impact"; property string serviceSortDirection: "desc"; property string serviceFilterText: ""
 
-  property bool sudoActive: false; property bool sudoModalOpen: false; property string sudoErrorMessage: ""; property string sudoSessionKey: ""
+  property bool sudoActive: false; property bool sudoModalOpen: false; property string sudoErrorMessage: ""
   property var runningPids: ({}); property var pendingSudoCallback: null
   property bool leftoverModalOpen: false; property var currentUninstallApp: null; property var foundLeftovers: []
   property string orphanList: ""; property var janitorStats: ({}); property var contextTarget: null
-  property string janitorCleaningCategory: ""; property string janitorStatusMessage: ""; property bool janitorStatusError: false
+  property var janitorBatch: null; property string janitorCleaningCategory: ""; property string janitorStatusMessage: ""; property bool janitorStatusError: false
 
   ListModel { id: appListModel }
   ListModel { id: taskListModel }
@@ -58,7 +58,7 @@ Item {
 
   function close() {
     if (!root.opened || root._closing) return; root._closing = true;
-    root.opened = false; root.sudoModalOpen = false; root.leftoverModalOpen = false; leftoverModal.isOpen = false; ctxMenu.hide();
+    root.opened = false; root.pendingSudoCallback = null; root.sudoModalOpen = false; root.leftoverModalOpen = false; leftoverModal.isOpen = false; ctxMenu.hide();
     if (root.shell && typeof root.shell.hide === "function") root.shell.hide(root.manifest ? root.manifest.id : "waldseelen.omapp");
     root._closing = false;
   }
@@ -155,8 +155,8 @@ Item {
             onToggleCheckRequested: function(pkg) { root.toggleBatchPkg(pkg); }
             onClearBatchRequested: { root.selectedBatchMap = {}; root.selectedBatchCount = 0; root.updateDisplayList(); }
             onBatchUninstallRequested: root.startBatchUninstall(); onUninstallRequested: function(app) { root.startDeepUninstall(app); }
-            onKillRequested: function(app) { root.killAppProcess(app); }; onLaunchRequested: function(app) { if (app && app.exec) Quickshell.execDetached(["bash", "-c", app.exec + " &"]); }
-            onOpenConfigRequested: function(app) { if (app) Quickshell.execDetached(["bash", "-c", 'mkdir -p "$HOME/.config/' + (app.pkg || app.name.toLowerCase()) + '"; xdg-open "$HOME/.config/' + (app.pkg || app.name.toLowerCase()) + '"']); }
+            onKillRequested: function(app) { root.killAppProcess(app); }; onLaunchRequested: function(app) { if (app && app.exec) root.launchApp(app); }
+            onOpenConfigRequested: function(app) { if (app && /^[a-zA-Z0-9@._+-]+$/.test(app.pkg || "") && app.pkg !== "." && app.pkg !== "..") Quickshell.execDetached(["bash", "-c", 'mkdir -p -- "$1" && xdg-open "$1"', "omapp", root.home + "/.config/" + app.pkg]); }
             onOpenUrlRequested: function(url) { if (url) Quickshell.execDetached(["xdg-open", url]); }; onTogglePinRequested: function(pkg) { root.toggleAppPin(pkg); }
             onDowngradeRequested: function(pkg, path) { root.downgradePackage(pkg, path); }
             onContextMenuRequested: function(rx, ry, app) {
@@ -199,7 +199,7 @@ Item {
           }
 
           SystemJanitorView {
-            anchors.fill: parent; visible: root.activeTab === "janitor"; stats: root.janitorStats; cleaningCategory: root.janitorCleaningCategory; statusMessage: root.janitorStatusMessage; statusIsError: root.janitorStatusError
+            anchors.fill: parent; visible: root.activeTab === "janitor"; stats: root.janitorStats; cleaningCategory: root.janitorCleaningCategory; batchRunning: root.janitorBatch !== null; statusMessage: root.janitorStatusMessage; statusIsError: root.janitorStatusError
             onBackClicked: root.activeTab = "apps"; onRescanRequested: { root.janitorStatusMessage = "Rescanned storage footprints."; root.janitorStatusError = false; root.refreshJanitorStats(); }
             onCleanActionRequested: function(cat) { root.runJanitorClean(cat); }
             onScanOrphanDotfilesRequested: root.scanOrphanDotfiles(); onRestoreBackupRequested: function(name) { root.restoreBackupArchive(name); }
@@ -233,7 +233,7 @@ Item {
         }
         if (event.key === Qt.Key_Escape) {
           if (ctxMenu.isOpen) { ctxMenu.hide(); event.accepted = true; return; }
-          if (root.sudoModalOpen) { root.sudoModalOpen = false; event.accepted = true; return; }
+          if (root.sudoModalOpen) { root.sudoModalOpen = false; root.pendingSudoCallback = null; event.accepted = true; return; }
           if (root.leftoverModalOpen) { root.leftoverModalOpen = false; leftoverModal.isOpen = false; event.accepted = true; return; }
           if (root.activeTab !== "apps") { root.activeTab = "apps"; event.accepted = true; return; }
           root.close(); event.accepted = true; return;
@@ -265,15 +265,15 @@ Item {
 
   Process { id: prefsLoadProc; command: StateStore.buildLoadPrefsCommand(root.home); stdout: StdioCollector { waitForEnd: true; onStreamFinished: { root.prefs = StateStore.parsePrefs(text); root.updateDisplayList(); root.updateTaskDisplayList(); } } }
   Process { id: inventoryProc; command: Scanner.buildInventoryScanScript(); stdout: StdioCollector { waitForEnd: true; onStreamFinished: { root.rawItems = Scanner.parseInventory(text, SafeOps); root.updateDisplayList(); } } }
-  Process { id: sudoStatusProc; command: ["sudo", "-n", "true"]; onExited: function(code) { if (code === 0) root.sudoActive = true; else if (!root.sudoSessionKey) root.sudoActive = false; } }
+  Process { id: sudoStatusProc; command: ["sudo", "-n", "true"]; onExited: function(code) { if (code === 0) root.sudoActive = true; else root.sudoActive = false; } }
   Timer { id: sudoKeepaliveTimer; interval: 45000; repeat: true; running: root.sudoActive && root.opened; onTriggered: { root.runWithSudoStdin(sudoKeepaliveProc, SudoKeeper.getAuthCommand()); } }
-  Process { id: sudoKeepaliveProc; onStarted: root.pipeSudoKey(sudoKeepaliveProc); onExited: function(code) { if (code !== 0) { root.sudoActive = false; root.sudoSessionKey = ""; } } }
+  Process { id: sudoKeepaliveProc; onStarted: root.pipeSudoKey(sudoKeepaliveProc); onExited: function(code) { if (code !== 0) { root.sudoActive = false; } } }
   Process {
-    id: sudoAuthProc; command: SudoKeeper.getAuthPipeCommand(); stdinEnabled: true; property string pendingPassword: ""
-    onStarted: { write(pendingPassword + "\n"); }
+    id: sudoAuthProc; command: SudoKeeper.getAuthCommand(); stdinEnabled: true; property string pendingPassword: ""
+    onStarted: { write(pendingPassword + "\n"); pendingPassword = ""; stdinEnabled = false; }
     onExited: function(code) {
-      sudoModal.isChecking = false; var pwd = pendingPassword; pendingPassword = "";
-      if (code === 0) { root.sudoSessionKey = pwd; root.sudoActive = true; root.sudoModalOpen = false; if (root.pendingSudoCallback) { var cb = root.pendingSudoCallback; root.pendingSudoCallback = null; cb(); } }
+      sudoModal.isChecking = false; pendingPassword = "";
+      if (code === 0 && root.sudoModalOpen && root.opened) { root.sudoActive = true; root.sudoModalOpen = false; if (root.pendingSudoCallback) { var cb = root.pendingSudoCallback; root.pendingSudoCallback = null; cb(); } }
       else { root.sudoErrorMessage = "Incorrect password."; sudoModal.initFocus(); }
     }
   }
@@ -284,26 +284,26 @@ Item {
   Process {
     id: actionRunnerProc; onStarted: root.pipeSudoKey(actionRunnerProc); stdout: StdioCollector { id: actOut; waitForEnd: true } stderr: StdioCollector { id: actErr; waitForEnd: true }
     onExited: function(code) {
-      root.janitorCleaningCategory = ""; var out = actOut.text ? actOut.text.trim() : "";
-      if (out.indexOf("CLEAN_OK:") !== -1) { root.janitorStatusMessage = out.split("CLEAN_OK:").pop().trim(); root.janitorStatusError = false; }
+      var category = root.janitorCleaningCategory; root.janitorCleaningCategory = ""; var out = actOut.text ? actOut.text.trim() : "";
+      if (code === 0 && out.indexOf("CLEAN_ERR:") === -1 && out.indexOf("CLEAN_OK:") !== -1) { root.janitorStatusMessage = out.split("CLEAN_OK:").pop().trim(); root.janitorStatusError = false; }
       else if (out.indexOf("CLEAN_ERR:") !== -1 || code !== 0) {
         var errStr = (actErr.text && actErr.text.trim()) ? actErr.text.trim() : out;
         root.janitorStatusMessage = out.indexOf("CLEAN_ERR:") !== -1 ? out.split("CLEAN_ERR:").pop().trim() : (errStr ? ("Action failed: " + errStr) : ("Action failed: Exit " + code));
         root.janitorStatusError = true;
       } else { root.janitorStatusMessage = "Operation completed successfully."; root.janitorStatusError = false; }
-      root.refreshInventory(); root.refreshServices(); root.refreshJanitorStats();
+      if (root.janitorStatusError) Quickshell.execDetached(["notify-send", "OMAPP action failed", root.janitorStatusMessage]); if (root.janitorBatch && category) { var next = JanitorOps.recordCleanupResult(root.janitorBatch, category, root.janitorStatusError); if (next) { root.janitorCleaningCategory = next; Qt.callLater(function() { root.runJanitorClean(next); }); return; } root.janitorStatusMessage = JanitorOps.cleanupBatchSummary(root.janitorBatch); root.janitorStatusError = root.janitorBatch.failures.length > 0; root.janitorBatch = null; } root.refreshInventory(); root.refreshServices(); root.refreshJanitorStats();
     }
   }
   Process { id: uninstallProc; property var targetApp: null; onStarted: root.pipeSudoKey(uninstallProc); stderr: StdioCollector { id: uninstErr; waitForEnd: true } onExited: function(code) { if (code === 0) { leftoverModal.phase = 2; root.runLeftoverScan(uninstallProc.targetApp); } else { leftoverModal.statusMessage = "Removal failed: " + uninstErr.text; } } }
-  Process { id: taskActionProc; onStarted: root.pipeSudoKey(taskActionProc); onExited: function() { root.refreshTasks(); } }
+  Process { id: taskActionProc; onStarted: root.pipeSudoKey(taskActionProc); stderr: StdioCollector { id: taskErr; waitForEnd: true } onExited: function(code) { if (code !== 0) Quickshell.execDetached(["notify-send", "OMAPP task action failed", taskErr.text || String(code)]); root.refreshTasks(); } }
   Process { id: leftoverScanProc; stdout: StdioCollector { waitForEnd: true; onStreamFinished: { var items = LeftoverHunter.parseScanOutput(text, root.home, SafeOps); root.foundLeftovers = items; leftoverModal.leftoverItems = items; leftoverModal.updateTotalSelected(); leftoverModal.phase = 3; } } }
-  Process { id: leftoverPurgeProc; onExited: { leftoverModal.isPurging = false; leftoverModal.phase = 4; orphanCheckProc.running = true; } }
+  Process { id: leftoverPurgeProc; stderr: StdioCollector { id: purgeErr; waitForEnd: true } onExited: function(code) { leftoverModal.isPurging = false; if (code === 0) { leftoverModal.phase = 4; orphanCheckProc.running = true; } else { leftoverModal.statusMessage = "Cleanup failed: " + purgeErr.text; Quickshell.execDetached(["notify-send", "OMAPP cleanup failed", purgeErr.text || String(code)]); } } }
   Process { id: orphanCheckProc; command: ["bash", "-c", "pacman -Qtdq 2>/dev/null || echo NO_ORPHANS"]; stdout: StdioCollector { waitForEnd: true; onStreamFinished: { var t = text.trim(); root.orphanList = (t && t !== "NO_ORPHANS") ? t : ""; } } }
 
-  function pipeSudoKey(proc) { if (proc.stdinEnabled && root.sudoSessionKey) proc.write(root.sudoSessionKey + "\n"); }
-  function runWithSudoStdin(proc, cmd) { if (!cmd || proc.running) return; proc.command = SudoKeeper.wrapSudoStdin(cmd, !!root.sudoSessionKey); proc.stdinEnabled = (cmd[0] === "sudo" && !!root.sudoSessionKey); proc.running = true; }
+  function pipeSudoKey(proc) { if (proc.stdinEnabled) proc.stdinEnabled = false; }
+  function runWithSudoStdin(proc, cmd) { if (!cmd || proc.running) return; proc.command = SudoKeeper.wrapSudoStdin(cmd, false); proc.stdinEnabled = false; proc.running = true; }
   function checkSudoStatus() { if (!sudoStatusProc.running) sudoStatusProc.running = true; }
-  function lockSudo() { root.sudoSessionKey = ""; root.sudoActive = false; Quickshell.execDetached(["sudo", "-k"]); root.janitorStatusMessage = "Administrator session locked."; root.janitorStatusError = false; }
+  function lockSudo() { root.sudoActive = false; Quickshell.execDetached(["sudo", "-k"]); root.janitorStatusMessage = "Administrator session locked."; root.janitorStatusError = false; }
   function refreshInventory() { if (!inventoryProc.running) inventoryProc.running = true; } function refreshProcessStatus() { if (!procCheck.running) procCheck.running = true; }
   function refreshTasks() { if (!taskScanProc.running) taskScanProc.running = true; } function refreshServices() { if (!serviceScanProc.running) serviceScanProc.running = true; }
   function refreshJanitorStats() { if (!janitorScanProc.running) janitorScanProc.running = true; } function savePreferences() { var cmd = StateStore.buildSavePrefsCommand(root.prefs, root.home); if (cmd) Quickshell.execDetached(cmd); }
@@ -340,10 +340,10 @@ Item {
   }
 
   function runTaskCmd(cmd) { if (!cmd) return; if (cmd[0] === "sudo" && !root.sudoActive) { root.promptSudo("Sudo required for process control", function() { root.runTaskCmd(cmd); }); return; } root.runWithSudoStdin(taskActionProc, cmd); }
-  function killAppProcess(app) { if (!app) return; var t = app.exec ? app.exec.split(/\s+/)[0].split("/").pop() : app.pkg; Quickshell.execDetached(["pkill", "-f", t]); Qt.callLater(function() { root.refreshProcessStatus(); }); }
+  function launchApp(app) { var cmd = Scanner.buildLaunchCommand(app); if (cmd) Quickshell.execDetached(cmd); } function killAppProcess(app) { if (!app) return; var t = app.exec ? app.exec.split(/\s+/)[0].split("/").pop() : app.pkg; if (/^[a-zA-Z0-9_-]+$/.test(t)) Quickshell.execDetached(["pkill", "-x", "--", t]); Qt.callLater(function() { root.refreshProcessStatus(); }); }
 
   function startDeepUninstall(app) {
-    if (!app || app.isProtected) return;
+    if (!app || app.isProtected || uninstallProc.running) return; if (app.category === "webapp" && !/^[^/]+\.desktop$/.test(app.desktopFile || "")) return; if (app.category === "appimage" && (!app.exec.startsWith(root.home + "/Applications/") || !/\.AppImage$/i.test(app.exec))) return;
     if (!root.sudoActive && app.category !== "webapp" && app.category !== "appimage" && app.category !== "flatpak") { root.promptSudo("Sudo required to uninstall " + app.pkg, function() { root.startDeepUninstall(app); }); return; }
     root.currentUninstallApp = app; leftoverModal.phase = 1; leftoverModal.statusMessage = "Removing " + app.pkg + "..."; root.leftoverModalOpen = true; leftoverModal.isOpen = true; uninstallProc.targetApp = app;
     var uCmd = (app.category === "webapp") ? ["bash", "-c", "rm -f " + SafeOps.shellEscape(root.home + "/.local/share/applications/" + app.desktopFile)] : ((app.category === "appimage") ? ["rm", "-f", app.exec] : SudoKeeper.buildUninstallCommand(app.pkg, app.category));
@@ -362,7 +362,7 @@ Item {
   function runLeftoverScan(app) { var sc = LeftoverHunter.buildScanScript(app, root.home, SafeOps); if (!sc) { leftoverModal.phase = 3; return; } leftoverScanProc.command = sc.argv; leftoverScanProc.running = true; }
   function scanOrphanDotfiles() { var sc = LeftoverHunter.buildOrphanDotfilesScanScript(root.home, SafeOps); if (!sc) return; root.currentUninstallApp = null; leftoverModal.phase = 2; leftoverModal.statusMessage = "Scanning ~/.cache and ~/.config for orphaned directories..."; root.leftoverModalOpen = true; leftoverModal.isOpen = true; leftoverScanProc.command = sc; leftoverScanProc.running = true; }
   function purgeLeftovers(paths) {
-    if (!paths || paths.length === 0) { leftoverModal.phase = 4; orphanCheckProc.running = true; return; }
+    if (leftoverPurgeProc.running) return; if (!paths || paths.length === 0) { leftoverModal.phase = 4; orphanCheckProc.running = true; return; }
     leftoverModal.isPurging = true;
     var b = SafeOps.buildBackupCommand(paths, root.currentUninstallApp ? root.currentUninstallApp.pkg : "orphans", root.home);
     var p = SafeOps.buildPurgeCommand(paths, root.home);
@@ -372,19 +372,19 @@ Item {
     if (!item) return;
     if (item.scope === "system" && !root.sudoActive) { root.promptSudo("Sudo required for system service", function() { root.triggerServiceAction(item, act); }); return; }
     var cmd = StartupServices.buildServiceActionCommand(item, act, root.sudoActive, root.home);
-    if (cmd) root.runWithSudoStdin(actionRunnerProc, cmd);
+    if (cmd) root.runWithSudoStdin(actionRunnerProc, cmd); else Quickshell.execDetached(["notify-send", "OMAPP", "Unsupported service action"]);
   }
   function runJanitorClean(cat) {
-    if ((cat === "orphans" || cat === "pacman" || cat === "journal") && !root.sudoActive) { root.promptSudo("Sudo required for system cleanup", function() { root.runJanitorClean(cat); }); return; }
-    root.janitorCleaningCategory = cat; root.janitorStatusMessage = "Cleaning " + cat + "..."; root.janitorStatusError = false;
+    if (!root.janitorBatch && (cat === "all" || cat === "orphans" || cat === "pacman" || cat === "journal") && !root.sudoActive) { root.promptSudo("Sudo required for system cleanup", function() { root.runJanitorClean(cat); }); return; }
+    if (actionRunnerProc.running) return; if (cat === "all") { if (root.janitorBatch) return; root.janitorBatch = JanitorOps.createCleanupBatch(); cat = root.janitorBatch.categories[0]; } root.janitorCleaningCategory = cat; root.janitorStatusMessage = (root.janitorBatch ? "Clean All " + (root.janitorBatch.index + 1) + "/" + root.janitorBatch.categories.length + " · " : "") + "Cleaning " + cat + "..."; root.janitorStatusError = false;
     var cmd = (cat === "orphans") ? SudoKeeper.buildOrphanPruneCommand() : ((cat === "pacman") ? SudoKeeper.buildCacheCleanCommand() : JanitorOps.buildCleanCommand(cat));
-    if (cmd) root.runWithSudoStdin(actionRunnerProc, cmd);
+    if (cmd) root.runWithSudoStdin(actionRunnerProc, cmd); else { root.janitorCleaningCategory = ""; root.janitorStatusMessage = "Unsupported cleanup action"; root.janitorStatusError = true; }
   }
-  function restoreBackupArchive(name) { var cmd = SafeOps.buildRestoreBackupCommand(root.home + "/.local/share/omapp/backups/" + name, root.home); if (cmd) { root.janitorStatusMessage = "Restoring backup " + name + "..."; root.janitorStatusError = false; root.runWithSudoStdin(actionRunnerProc, cmd); } }
+  function restoreBackupArchive(name) { if (root.janitorBatch || actionRunnerProc.running) return; var cmd = SafeOps.buildRestoreBackupCommand(root.home + "/.local/share/omapp/backups/" + name, root.home); if (cmd) { root.janitorStatusMessage = "Restoring backup " + name + "..."; root.janitorStatusError = false; root.runWithSudoStdin(actionRunnerProc, cmd); } }
   function handleContextAction(actId) {
     var t = root.contextTarget; if (!t) return;
     if (root.activeTab === "apps") {
-      if (actId === "launch" && t.exec) Quickshell.execDetached(["bash", "-c", t.exec + " &"]);
+      if (actId === "launch" && t.exec) root.launchApp(t);
       else if (actId === "pin") root.toggleAppPin(t.pkg);
       else if (actId === "batch") root.toggleBatchPkg(t.pkg);
       else if (actId === "config") Quickshell.execDetached(["xdg-open", root.home + "/.config"]);

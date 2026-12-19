@@ -5,6 +5,7 @@ const SudoKeeper = require("../script/SudoKeeper.js");
 console.log("Testing SudoKeeper...");
 
 assert.deepStrictEqual(SudoKeeper.getStatusCheckCommand(), ["sudo", "-n", "true"]);
+assert.deepStrictEqual(SudoKeeper.wrapSudoStdin(["sudo", "-S", "-p", "", "true"], false), ["sudo", "-n", "-p", "", "true"]);
 assert.deepStrictEqual(SudoKeeper.getAuthCommand(), ["sudo", "-S", "-p", "", "-v"]);
 
 const scriptWithPid = SudoKeeper.getKeepaliveScript(1234);
@@ -26,7 +27,9 @@ assert.ok(orphanCmd[6].includes("pacman -Qtdq"));
 
 const cacheCmd = SudoKeeper.buildCacheCleanCommand();
 assert.strictEqual(cacheCmd[0], "sudo");
-assert.ok(cacheCmd[6].includes("paccache -rk0"));
+assert.ok(cacheCmd[6].includes("paccache -rk0 -c /var/cache/pacman/pkg"));
+assert.ok(!cacheCmd[6].includes("-ruk0"));
+assert.ok(cacheCmd[6].includes("CLEAN_ERR:Package cache still contains"));
 assert.ok(cacheCmd[6].includes("CLEAN_OK:Purged pacman package cache"));
 
 console.log("SudoKeeper tests passed! ✅");

@@ -72,9 +72,16 @@ assert.strictEqual(jStats.backups[0].size, jStats.backups[0].sizeFormatted);
 assert.strictEqual(JanitorOps.parseJanitorStats("STATS\t0\t12\t8\t0B\t4\t8\t\t0\t0\t0").yay, "0 B");
 assert.strictEqual(JanitorOps.parseJanitorStats("STATS\t0\t12\t8\t0B\t4\t8\t\t0\t0\t0").daemons, "Clean / None");
 assert.ok(JanitorOps.buildCleanCommand("yay")[2].indexOf("CLEAN_OK:") !== -1);
-assert.ok(JanitorOps.buildCleanCommand("dev")[2].indexOf("_npx") !== -1);
+assert.ok(JanitorOps.buildCleanCommand("dev").includes(".npm/_npx"));
 assert.ok(JanitorOps.buildCleanCommand("daemons")[2].indexOf("CLEAN_OK:") !== -1);
-assert.ok(JanitorOps.buildCleanGhostDaemonsCommand()[2].indexOf("pkill") !== -1);
+assert.ok(JanitorOps.buildCleanGhostDaemonsCommand()[2].includes("kill -TERM"));
+assert.ok(!JanitorOps.buildCleanGhostDaemonsCommand()[2].includes("pkill"));
+assert.ok(JanitorOps.buildCleanBrokenSymlinksCommand()[2].includes("SingletonLock"));
+
+const lua = StartupServices.parseStartupOutput('===AUTOSTART_START===\nHYPRLUA\t1:o.launch_on_start("foo")\n===AUTOSTART_END===')[0];
+assert.strictEqual(lua.lua, true);
+assert.strictEqual(StartupServices.buildServiceActionCommand(lua, "disable", false)[3], "autostart.lua");
+assert.strictEqual(StartupServices.buildServiceActionCommand({scope:"xdg-autostart",unit:"/home/hp/.config/autostart/foo.desktop"}, "disable", false)[0], "python3");
 
 // 4. StateStore (#28 & #30)
 let pinMap = {};
@@ -88,3 +95,12 @@ assert.strictEqual(prefs.groupTasks, true);
 assert.strictEqual(prefs.pinnedApps.bat, true);
 
 console.log("TaskControl, StartupServices, JanitorOps, StateStore tests passed! ✅");
+
+// Clean All executes every category once and reports failures without stopping.
+const batch = JanitorOps.createCleanupBatch();
+assert.strictEqual(batch.categories.length, 9);
+assert.strictEqual(new Set(batch.categories).size, 9);
+for (const category of batch.categories) {
+  JanitorOps.recordCleanupResult(batch, category, category === "docker");
+}
+assert.strictEqual(JanitorOps.cleanupBatchSummary(batch), "Clean All: 8/9 completed · Failed: docker");

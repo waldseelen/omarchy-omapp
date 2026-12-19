@@ -99,3 +99,6 @@ assert.strictEqual(deepParsed.cachedVersions.length, 1);
 assert.ok(deepParsed.tree.includes("glibc"));
 
 console.log("Scanner tests passed! ✅");
+
+assert.deepStrictEqual(Scanner.buildLaunchCommand({exec:"x %U",desktopPath:"/usr/share/applications/x.desktop"}), ["gio","launch","/usr/share/applications/x.desktop"]);
+assert.strictEqual(Scanner.buildLaunchCommand({exec:"x; unexpected"}), null);

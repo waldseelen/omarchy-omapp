@@ -1,6 +1,22 @@
 # PROGRESS.md
 
-## Current Gate Status (2026-10-30)
+## Current Gate Status (2026-12-19)
+
+- All seven Node.js unit suites: **PASS**.
+- `omarchy plugin validate .`: **PASS**; every QML and JS source file is within 400 lines; no hardcoded hexadecimal QML colors.
+- Temporary-directory integration checks: cache deletion, symlink rejection, XDG/Lua autostart toggles, backup, purge and restore all passed.
+- User confirmed the corrected Pacman purge works after restarting the shell. Clean All viewport layout has been validated statically; live UI and privileged batch execution have not been independently verified.
+
+## 2026-12-19 — Janitor Reliability, Process Safety & Clean All
+
+- Corrected Pacman cache cleanup to target all cached package versions (`paccache -rk0`) and verify archive bytes remaining before reporting success. Scan reports package archives rather than incomplete download directories.
+- Added sequential nine-category Clean All with confirmation, per-action progression, failure summary and final rescan; placed the primary button in the existing header to preserve viewport height.
+- Hardened Janitor cache deletion against symlink traversal and misleading success messages, excluded live Chromium singleton links, corrected journal rotation/vacuum and Docker failure reporting, and limited daemon cleanup to user-owned cache-only GPG agents.
+- Removed session-long password storage; sudo authentication uses stdin and subsequent commands use noninteractive timestamp authentication. Fixed password field binding and action error feedback.
+- Hardened process ID validation, desktop application launching, residual deletion and archive restoration; added Lua and XDG autostart toggles with stale-line validation.
+- Extended regression tests for the command construction, batch progression, launch, restoration and protected paths.
+
+## Previous Gate Status (2026-10-30)
 
 - `omarchy plugin validate /home/hp/Work/omarchy-omapp`: **PASS** exit 0, schemaVersion 1, valid manifest & kinds/entrypoints mapping
 - `for t in tests/test_*.js; do node "$t" || exit 1; done`: **PASS** 7 suites (`test_safe_ops`, `test_sudo_keeper`, `test_scanner`, `test_sorter`, `test_task_manager`, `test_leftover_hunter`, `test_extended_modules`); 0 errors

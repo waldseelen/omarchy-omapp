@@ -82,12 +82,14 @@ Rectangle {
         id: pwdInput
         width: parent.width
         password: true
+        font.letterSpacing: 0
         foreground: Color.menu.text
         accent: Color.accent
         placeholderText: "Enter sudo password..."
         onAccepted: {
           if (pwdInput.text.length > 0 && !sudoModalRoot.isChecking) {
             sudoModalRoot.submitted(pwdInput.text);
+            pwdInput.text = "";
           }
         }
       }
@@ -126,6 +128,7 @@ Rectangle {
           onClicked: {
             if (pwdInput.text.length > 0 && !sudoModalRoot.isChecking) {
               sudoModalRoot.submitted(pwdInput.text);
+            pwdInput.text = "";
             }
           }
         }

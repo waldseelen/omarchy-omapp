@@ -19,6 +19,7 @@ BorderSurface {
     daemons: "Checking...",
     backups: []
   })
+  property bool batchRunning: false
   property string cleaningCategory: ""
   property string statusMessage: ""
   property bool statusIsError: false
@@ -73,7 +74,10 @@ BorderSurface {
         height: Style.space(38)
 
         Row {
+          id: headingRow
           anchors.left: parent.left
+          anchors.right: headerActions.left
+          anchors.rightMargin: Style.space(12)
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(10)
 
@@ -86,10 +90,12 @@ BorderSurface {
           }
 
           Column {
+            width: Math.max(0, headingRow.width - headingRow.children[0].width - headingRow.spacing)
             spacing: Style.space(1)
             Text {
+              width: parent.width; elide: Text.ElideRight
               textFormat: Text.PlainText
-              text: "System Janitor & Storage Reclamation"
+              text: "System Janitor"
               color: Color.menu.text
               font.family: Style.font.family
               font.pixelSize: Style.font.heading
@@ -97,7 +103,8 @@ BorderSurface {
             }
             Text {
               textFormat: Text.PlainText
-              text: "Reclaim disk space across packages, developer toolchains, logs, and browser caches"
+              width: parent.width; elide: Text.ElideRight
+              text: janitorRoot.confirmingCategory === "all" ? "Confirm all nine cleanup actions" : "Storage reclamation"
               color: Color.muted
               font.family: Style.font.family
               font.pixelSize: Style.font.caption
@@ -106,9 +113,23 @@ BorderSurface {
         }
 
         Row {
+          id: headerActions
           anchors.right: parent.right
           anchors.verticalCenter: parent.verticalCenter
           spacing: Style.space(8)
+
+          Button {
+            width: Style.space(156); bordered: true; selected: true; iconText: "󰃢"
+            fontSize: Style.font.body; horizontalPadding: Style.space(12)
+            enabled: janitorRoot.cleaningCategory === "" && !janitorRoot.batchRunning
+            foreground: Color.menu.text; accent: Color.accent
+            text: janitorRoot.batchRunning ? "Cleaning all…" : janitorRoot.confirmingCategory === "all" ? "Confirm all" : "Clean All"
+            onClicked: { if (janitorRoot.confirmingCategory === "all") { janitorRoot.confirmingCategory = ""; janitorRoot.cleanActionRequested("all"); } else janitorRoot.confirmingCategory = "all"; }
+          }
+          Button {
+            visible: janitorRoot.confirmingCategory === "all"; bordered: true; text: "Cancel"
+            foreground: Color.menu.text; accent: Color.accent; onClicked: janitorRoot.confirmingCategory = ""
+          }
 
           Button {
             bordered: true
@@ -184,7 +205,7 @@ BorderSurface {
             { id: "browser", icon: "󰖟", title: "Browser GPU/Cache", val: janitorRoot.stats.browser, desc: "Safe transient Cache (keeps logins)", btn: "Clean Cache" },
             { id: "docker", icon: "󰡨", title: "Docker Reclaimable", val: janitorRoot.stats.docker, desc: "Unused containers & build cache", btn: "Docker Prune" },
             { id: "symlinks", icon: "󰌺", title: "Broken Symlinks", val: (janitorRoot.stats.symlinks || 0) + " broken links", desc: "Dangling ~/.config symlinks", btn: "Clean Links" },
-            { id: "daemons", icon: "󱐌", title: "Ghost Daemons", val: janitorRoot.stats.daemons, desc: "Lingering VPN, GPG & cache daemons", btn: "Kill Daemons" }
+            { id: "daemons", icon: "󱐌", title: "Ghost Daemons", val: janitorRoot.stats.daemons, desc: "User-owned cache-only GPG daemons", btn: "Stop Daemons" }
           ]
 
           BorderSurface {
@@ -242,7 +263,7 @@ BorderSurface {
                 foreground: Color.menu.text
                 accent: Color.accent
                 onClicked: {
-                  if (janitorRoot.cleaningCategory.length > 0) return;
+                  if (janitorRoot.cleaningCategory.length > 0 || janitorRoot.batchRunning) return;
                   janitorRoot.confirmingCategory = modelData.id;
                 }
               }
@@ -263,7 +284,7 @@ BorderSurface {
                   accent: Color.urgent
                   background: Util.alpha(Color.urgent, Style.normalFillAlpha)
                   onClicked: {
-                    janitorRoot.confirmingCategory = "";
+                    if (janitorRoot.batchRunning || janitorRoot.cleaningCategory !== "") return; janitorRoot.confirmingCategory = "";
                     janitorRoot.cleanActionRequested(modelData.id);
                   }
                 }

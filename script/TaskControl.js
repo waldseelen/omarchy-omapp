@@ -8,23 +8,23 @@ function sliceBlock(raw, startTag, endTag) {
 }
 
 function buildKillCommand(pid, force, useSudo) {
-  var p = parseInt(pid, 10);
-  if (isNaN(p) || p <= 1) return null;
+  var p = Number(pid);
+  if (!Number.isSafeInteger(p) || p <= 1) return null;
   var sig = force ? "-9" : "-15";
   return useSudo ? ["sudo", "-S", "-p", "", "kill", sig, String(p)] : ["kill", sig, String(p)];
 }
 
 function buildFreezeCommand(pid, freeze, useSudo) {
-  var p = parseInt(pid, 10);
-  if (isNaN(p) || p <= 1) return null;
+  var p = Number(pid);
+  if (!Number.isSafeInteger(p) || p <= 1) return null;
   var sig = freeze ? "-STOP" : "-CONT";
   return useSudo ? ["sudo", "-S", "-p", "", "kill", sig, String(p)] : ["kill", sig, String(p)];
 }
 
 function buildReniceCommand(pid, niceValue, useSudo) {
-  var p = parseInt(pid, 10);
+  var p = Number(pid);
   var n = parseInt(niceValue, 10);
-  if (isNaN(p) || p <= 1 || isNaN(n)) return null;
+  if (!Number.isSafeInteger(p) || p <= 1 || isNaN(n)) return null;
   if (n < -20) n = -20;
   if (n > 19) n = 19;
   if (useSudo || n < 0) {
@@ -34,8 +34,8 @@ function buildReniceCommand(pid, niceValue, useSudo) {
 }
 
 function buildAffinityCommand(pid, cpuSpec, useSudo) {
-  var p = parseInt(pid, 10);
-  if (isNaN(p) || p <= 1 || !cpuSpec || typeof cpuSpec !== "string") return null;
+  var p = Number(pid);
+  if (!Number.isSafeInteger(p) || p <= 1 || !cpuSpec || typeof cpuSpec !== "string") return null;
   var cleanSpec = cpuSpec.trim();
   if (!/^[0-9,-]+$/.test(cleanSpec)) return null;
   if (useSudo) {
@@ -45,7 +45,7 @@ function buildAffinityCommand(pid, cpuSpec, useSudo) {
 }
 
 function buildOpenFileLocationCommand(pid) {
-  var p = parseInt(pid, 10);
+  var p = Number(pid);
   if (isNaN(p) || p <= 0) return null;
   var script = [
     'exe=$(readlink -f "/proc/' + p + '/exe" 2>/dev/null)',
@@ -56,7 +56,7 @@ function buildOpenFileLocationCommand(pid) {
 }
 
 function buildGetProcessDetailsScript(pid) {
-  var p = parseInt(pid, 10);
+  var p = Number(pid);
   if (isNaN(p) || p <= 0) return null;
   var script = [
     'pid="' + p + '"',

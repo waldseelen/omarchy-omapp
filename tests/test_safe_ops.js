@@ -63,7 +63,10 @@ assert.ok(backup.command.includes("obsidian-"));
 // Test buildPurgeCommand (ensures lingering processes referencing the targets are killed before deletion)
 const purge = SafeOps.buildPurgeCommand(["/home/hp/.config/obsidian", "/home/hp"], mockHome);
 assert.strictEqual(purge.validPaths.length, 1);
-assert.strictEqual(purge.command, "for p in '/home/hp/.config/obsidian'; do fuser -k -9 \"$p\" 2>/dev/null || true; pkill -9 -f \"$p\" 2>/dev/null || true; done; rm -rf -- '/home/hp/.config/obsidian'");
+assert.ok(purge.command.includes("realpath -m"));
+assert.ok(!purge.command.includes("pkill"));
+assert.ok(!purge.command.includes("fuser"));
+assert.strictEqual(SafeOps.validateLeftoverPath("/home/hp/.config/hypr/bindings.lua", mockHome).valid, false);
 
 // Test #20 Core package lock
 assert.strictEqual(SafeOps.isProtectedCorePackage("hyprland"), true);
@@ -73,7 +76,8 @@ assert.strictEqual(SafeOps.isProtectedCorePackage("obsidian"), false);
 
 // Test #16 Backup restore validation
 const restoreValid = SafeOps.buildRestoreBackupCommand("/home/hp/.local/share/omapp/backups/obsidian-20261028.tar.gz", mockHome);
-assert.deepStrictEqual(restoreValid, ["tar", "-xzf", "/home/hp/.local/share/omapp/backups/obsidian-20261028.tar.gz", "-P"]);
+assert.strictEqual(restoreValid[0], "python3");
+assert.ok(restoreValid[2].includes("tarfile.data_filter"));
 assert.strictEqual(SafeOps.buildRestoreBackupCommand("/etc/passwd", mockHome), null);
 assert.strictEqual(SafeOps.buildRestoreBackupCommand("/home/hp/.local/share/omapp/backups/../evil.tar.gz", mockHome), null);
 

@@ -29,8 +29,8 @@ function getAuthPipeCommand() {
 
 function wrapSudoStdin(cmd, hasKey) {
   if (!cmd || !Array.isArray(cmd)) return null;
-  if (cmd[0] === "sudo" && hasKey) {
-    return ["bash", "-c", 'IFS= read -r p; printf "%s\\n" "$p" | exec "$@"', "sudo-pipe"].concat(cmd);
+  if (cmd[0] === "sudo") {
+    return ["sudo", "-n"].concat(cmd.slice(cmd[1] === "-S" ? 2 : 1));
   }
   return cmd;
 }
@@ -79,7 +79,7 @@ function buildDowngradeCommand(archivePath) {
 function buildOrphanCleanCommand() {
   return [
     "sudo", "-S", "-p", "", "bash", "-c",
-    'orphans=$(pacman -Qtdq 2>/dev/null); if [ -n "$orphans" ]; then pacman -Rns --noconfirm $orphans 2>&1 && echo "CLEAN_OK:Pruned orphan packages"; else echo "CLEAN_OK:No orphan packages to prune"; fi'
+    'orphans=$(pacman -Qtdq); status=$?; if [ "$status" -ne 0 ] && [ "$status" -ne 1 ]; then exit "$status"; fi; if [ -n "$orphans" ]; then for pkg in $orphans; do case "$pkg" in base|linux*|systemd*|glibc|gcc-libs|bash|coreutils|sudo|pacman|hyprland*|quickshell*|omarchy*|uwsm|wayland*|pipewire*|wireplumber|dbus*|networkmanager) echo "CLEAN_ERR:Protected package $pkg"; exit 1;; esac; done; pacman -R --noconfirm $orphans 2>&1 && echo "CLEAN_OK:Pruned orphan packages"; else echo "CLEAN_OK:No orphan packages to prune"; fi'
   ];
 }
 
@@ -90,7 +90,7 @@ function buildOrphanPruneCommand() {
 function buildCacheCleanCommand() {
   return [
     "sudo", "-S", "-p", "", "bash", "-c",
-    'if command -v paccache >/dev/null 2>&1; then paccache -rk0 -ruk0 2>&1 && echo "CLEAN_OK:Purged pacman package cache"; else pacman -Scc --noconfirm 2>&1 && echo "CLEAN_OK:Purged pacman package cache"; fi'
+    'set -o pipefail; if command -v paccache >/dev/null 2>&1; then paccache -rk0 -c /var/cache/pacman/pkg || exit $?; else pacman -Scc --noconfirm || exit $?; fi; remaining=$(find /var/cache/pacman/pkg -maxdepth 1 -type f -name "*.pkg.tar.*" -printf "%s\\n" | awk \'{s+=$1} END {printf "%.0f",s+0}\') || exit $?; if [ "$remaining" != 0 ]; then echo "CLEAN_ERR:Package cache still contains $remaining bytes"; exit 1; fi; echo "CLEAN_OK:Purged pacman package cache"'
   ];
 }
 

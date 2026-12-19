@@ -222,7 +222,8 @@ function parseInventory(rawOutput, safeHelper) {
       isWebApp: isWebApp,
       isProtected: isProt(pkgName),
       isUnused: isUnused,
-      desktopFile: dt.fileName
+      desktopFile: dt.fileName,
+      desktopPath: dt.filePath
     });
   }
 
@@ -351,8 +352,18 @@ function parsePackageDeepInspect(rawText) {
   };
 }
 
+function buildLaunchCommand(app) {
+  if (!app || !app.exec) return null;
+  if (app.desktopPath && app.desktopPath.endsWith(".desktop")) return ["gio", "launch", app.desktopPath];
+  if (app.category === "flatpak" && /^[a-zA-Z0-9._-]+$/.test(app.pkg)) return ["flatpak", "run", app.pkg];
+  if (app.category === "appimage" && app.exec.charAt(0) === "/") return [app.exec];
+  if (/^[a-zA-Z0-9@._+/-]+$/.test(app.exec)) return [app.exec];
+  return null;
+}
+
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    buildLaunchCommand: buildLaunchCommand,
     buildInventoryScanScript: buildInventoryScanScript,
     parsePacmanBlock: parsePacmanBlock,
     parseInventory: parseInventory,

@@ -3,33 +3,16 @@
 function buildJanitorScanScript() {
   var script = [
     'orphans=$(pacman -Qtdq 2>/dev/null | wc -l)',
-    'packb=$(du -sk /var/cache/pacman/pkg 2>/dev/null | awk \'{s+=$1} END {print s+0}\')',
+    'packb=$(find /var/cache/pacman/pkg -maxdepth 1 -type f -name "*.pkg.tar.*" -printf "%k\\n" 2>/dev/null | awk \'{s+=$1} END {print s+0}\')',
     'yaykb=$(du -sk "$HOME/.cache/yay" "$HOME/.cache/paru" 2>/dev/null | awk \'{s+=$1} END {print s+0}\')',
     'jrnlsz=$(journalctl --disk-usage 2>/dev/null | grep -oE "[0-9.]+[KMGTP]?B?" | head -n1 || echo "0 B")',
     'devkb=$(du -sk "$HOME/.npm/_cacache" "$HOME/.npm/_logs" "$HOME/.npm/_npx" "$HOME/.cache/pip" "$HOME/.cargo/registry/cache" "$HOME/.cache/go-build" "$HOME/.gradle/caches" 2>/dev/null | awk \'{s+=$1} END {print s+0}\')',
     'brwkb=$(du -sk "$HOME/.cache/BraveSoftware" "$HOME/.cache/chromium" "$HOME/.config/discord/Cache" "$HOME/.config/discord/GPUCache" "$HOME/.config/Spotify/Browser/Cache" "$HOME/.config/Code/Cache" "$HOME/.config/Code/CachedData" 2>/dev/null | awk \'{s+=$1} END {print s+0}\')',
-    'dckr=$(if command -v docker >/dev/null 2>&1; then docker system df --format "{{.Type}}: {{.Reclaimable}}" 2>/dev/null | head -n 2 | tr "\\n" " "; else echo "Not running"; fi)',
-    'symlinks=$(find "$HOME/.config" "$HOME/.local/share" -maxdepth 2 -xtype l 2>/dev/null | wc -l)',
+    'dckr=$(if command -v docker >/dev/null 2>&1; then if output=$(docker system df --format "{{.Type}}: {{.Reclaimable}}" 2>/dev/null); then printf "%s" "$output" | tr "\\n" " "; else echo "Not running / inaccessible"; fi; else echo "Not installed"; fi)',
+    'symlinks=$(find "$HOME/.config" "$HOME/.local/share" -maxdepth 2 -xtype l ! -name "SingletonLock" ! -name "SingletonCookie" ! -name "SingletonSocket" 2>/dev/null | wc -l)',
     'pacnew=$(find /etc -maxdepth 2 \\( -name "*.pacnew" -o -name "*.pacsave" \\) 2>/dev/null | wc -l)',
     'daemons=0',
-    'for pid in $(pgrep -x gpg-agent -x scdaemon 2>/dev/null); do',
-    '  if tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -qE -- "--homedir.*\\.cache"; then',
-    '    daemons=$((daemons + 1))',
-    '  fi',
-    'done',
-    'for pid in $(pgrep -x protonvpn -x protonvpn-cli -x proton-vpn 2>/dev/null); do',
-    '  daemons=$((daemons + 1))',
-    'done',
-    'for pid in $(pgrep -x python -x python3 2>/dev/null); do',
-    '  if tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -qE -- "protonvpn|proton_vpn"; then',
-    '    daemons=$((daemons + 1))',
-    '  fi',
-    'done',
-    'if [ -d "$HOME/.cache/Proton" ] || [ -d "$HOME/.config/Proton" ]; then',
-    '  if ! pacman -Qq proton-vpn-gtk-app protonvpn-cli protonvpn >/dev/null 2>&1; then',
-    '    daemons=$((daemons + 1))',
-    '  fi',
-    'fi',
+    ghostDaemonScript(false),
     'echo -e "STATS\\t$orphans\\t$packb\\t$yaykb\\t$jrnlsz\\t$devkb\\t$brwkb\\t$dckr\\t$symlinks\\t$pacnew\\t$daemons"',
     'echo "===BACKUPS_START==="',
     'for b in "$HOME/.local/share/omapp/backups"/*.tar.gz; do',
@@ -140,67 +123,72 @@ function parseJanitorStats(rawText) {
   return res;
 }
 
+function guardedCacheRemoval(paths, message) {
+  return ["bash", "-c", 'for p in "$@"; do target="$HOME/$p"; [ "$(realpath -m -- "$target")" = "$target" ] && [ ! -L "$target" ] || { printf "Unsafe cache path: %s\\n" "$target" >&2; exit 1; }; done; for p in "$@"; do rm -rf -- "$HOME/$p" || exit 1; done; echo "CLEAN_OK:' + message + '"', "janitor"].concat(paths);
+}
+
 function buildCleanYayCommand() {
-  return [
-    "bash", "-c",
-    'rm -rf "$HOME/.cache/yay" "$HOME/.cache/paru" 2>/dev/null; mkdir -p "$HOME/.cache/yay"; echo "CLEAN_OK:Purged AUR build cache"'
-  ];
+  return guardedCacheRemoval([".cache/yay", ".cache/paru"], "Purged AUR build cache");
 }
 
 function buildCleanJournalCommand() {
   return [
     "sudo", "-S", "-p", "", "bash", "-c",
-    'journalctl --vacuum-size=100M 2>&1 && echo "CLEAN_OK:Vacuumed systemd journal to <=100M"'
+    'journalctl --rotate --vacuum-size=100M 2>&1 && echo "CLEAN_OK:Vacuumed archived systemd journals (100M target)"'
   ];
 }
 
 function buildCleanDevCachesCommand() {
-  return [
-    "bash", "-c",
-    'rm -rf "$HOME/.npm/_cacache" "$HOME/.npm/_logs" "$HOME/.npm/_npx" "$HOME/.cache/pip" "$HOME/.cargo/registry/cache" "$HOME/.cache/go-build" "$HOME/.gradle/caches" 2>/dev/null; echo "CLEAN_OK:Cleaned developer caches (npm, pip, cargo, go, gradle)"'
-  ];
+  return guardedCacheRemoval([".npm/_cacache", ".npm/_logs", ".npm/_npx", ".cache/pip", ".cargo/registry/cache", ".cache/go-build", ".gradle/caches"], "Cleaned developer caches (npm, pip, cargo, go, gradle)");
 }
 
 function buildCleanBrowserCachesCommand() {
-  return [
-    "bash", "-c",
-    'rm -rf "$HOME/.cache/BraveSoftware" "$HOME/.cache/chromium" "$HOME/.config/discord/Cache" "$HOME/.config/discord/GPUCache" "$HOME/.config/Spotify/Browser/Cache" "$HOME/.config/Code/Cache" "$HOME/.config/Code/CachedData" 2>/dev/null; echo "CLEAN_OK:Cleaned transient browser & Electron GPU caches"'
-  ];
+  return guardedCacheRemoval([".cache/BraveSoftware", ".cache/chromium", ".config/discord/Cache", ".config/discord/GPUCache", ".config/Spotify/Browser/Cache", ".config/Code/Cache", ".config/Code/CachedData"], "Cleaned transient browser and Electron GPU caches");
 }
 
 function buildCleanDockerCommand() {
   return [
     "bash", "-c",
-    'if command -v docker >/dev/null 2>&1; then docker system prune -f >/dev/null 2>&1 && echo "CLEAN_OK:Pruned unused Docker containers & build cache" || echo "CLEAN_ERR:Docker daemon not running"; else echo "CLEAN_OK:Docker not installed"; fi'
+    'if command -v docker >/dev/null 2>&1; then docker system prune -f && echo "CLEAN_OK:Pruned unused Docker containers & build cache"; else echo "CLEAN_OK:Docker not installed"; fi'
   ];
 }
 
 function buildCleanBrokenSymlinksCommand() {
   return [
     "bash", "-c",
-    'cnt=$(find "$HOME/.config" "$HOME/.local/share" -maxdepth 2 -xtype l 2>/dev/null | wc -l); find "$HOME/.config" "$HOME/.local/share" -maxdepth 2 -xtype l -delete 2>/dev/null; echo "CLEAN_OK:Removed $cnt broken symlinks"'
+    'cnt=$(find "$HOME/.config" "$HOME/.local/share" -maxdepth 2 -xtype l ! -name "SingletonLock" ! -name "SingletonCookie" ! -name "SingletonSocket" 2>/dev/null | wc -l); find "$HOME/.config" "$HOME/.local/share" -maxdepth 2 -xtype l ! -name "SingletonLock" ! -name "SingletonCookie" ! -name "SingletonSocket" -delete && echo "CLEAN_OK:Removed $cnt broken symlinks"'
   ];
 }
 
-function buildCleanGhostDaemonsCommand() {
-  var script = [
-    'for pid in $(pgrep -x gpg-agent -x scdaemon 2>/dev/null); do',
-    '  if tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -qE -- "--homedir.*\\.cache"; then',
-    '    kill -9 "$pid" 2>/dev/null || true',
+function ghostDaemonScript(clean) {
+  return [
+    'uid=$(id -u)',
+    'for pid in $(pgrep -u "$uid" -x "gpg-agent|scdaemon" 2>/dev/null); do',
+    '  if tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -qE -- "--homedir[ =].*\\.cache/"; then',
+    clean ? '    kill -TERM "$pid" || exit 1' : '    daemons=$((daemons + 1))',
     '  fi',
-    'done',
-    'pkill -9 -x protonvpn -x protonvpn-cli -x proton-vpn 2>/dev/null || true',
-    'for pid in $(pgrep -x python -x python3 2>/dev/null); do',
-    '  if tr "\\0" " " < "/proc/$pid/cmdline" 2>/dev/null | grep -qE -- "protonvpn|proton_vpn"; then',
-    '    kill -9 "$pid" 2>/dev/null || true',
-    '  fi',
-    'done',
-    'if ! pacman -Qq proton-vpn-gtk-app protonvpn-cli protonvpn >/dev/null 2>&1; then',
-    '  rm -rf "$HOME/.cache/Proton" "$HOME/.config/Proton" 2>/dev/null || true',
-    'fi',
-    'echo "CLEAN_OK:Terminated lingering VPN & cache daemons"'
+    'done'
   ].join("\n");
-  return ["bash", "-c", script];
+}
+
+function buildCleanGhostDaemonsCommand() {
+  return ["bash", "-c", ghostDaemonScript(true) + '\necho "CLEAN_OK:Requested shutdown of cache-only daemons"'];
+}
+
+function createCleanupBatch() {
+  return { categories: ["orphans", "pacman", "yay", "journal", "dev", "browser", "docker", "symlinks", "daemons"], index: 0, failures: [] };
+}
+
+function recordCleanupResult(batch, category, failed) {
+  if (batch.categories[batch.index] !== category) throw new Error("Unexpected cleanup result: " + category);
+  if (failed) batch.failures.push(category);
+  batch.index++;
+  return batch.categories[batch.index] || "";
+}
+
+function cleanupBatchSummary(batch) {
+  var completed = batch.categories.length - batch.failures.length;
+  return "Clean All: " + completed + "/" + batch.categories.length + " completed" + (batch.failures.length ? " · Failed: " + batch.failures.join(", ") : "");
 }
 
 function buildCleanCommand(cat) {
@@ -216,6 +204,9 @@ function buildCleanCommand(cat) {
 
 if (typeof module !== 'undefined' && module.exports) {
   module.exports = {
+    createCleanupBatch: createCleanupBatch,
+    recordCleanupResult: recordCleanupResult,
+    cleanupBatchSummary: cleanupBatchSummary,
     buildJanitorScanScript: buildJanitorScanScript,
     parseJanitorStats: parseJanitorStats,
     buildCleanYayCommand: buildCleanYayCommand,
